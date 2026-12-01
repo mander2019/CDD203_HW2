@@ -259,7 +259,7 @@ def detect_tone(prompt):
     return "neutral"
 
     
-    def get_tone_intro(tone, smiles):
+def get_tone_intro(tone, smiles):
     """Generate an introduction without changing results."""
 
     if tone == "casual":
