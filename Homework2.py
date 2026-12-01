@@ -231,7 +231,13 @@ while True:
 
         requests = json.loads(response)["requests"]
         output_properties = agent_functions.process_requests(requests)
-        agent_functions.print_properties_tables(output_properties)
+
+        tone = agent_functions.detect_tone(prompt)
+
+        agent_functions.print_properties_tables(
+            output_properties,
+            tone=tone
+        )
     except (OSError, RuntimeError, ValueError, TypeError, KeyError, IndexError) as error:
         logging.exception("Failed to process the user's prompt.")
         print(f"Sorry, I couldn't process that request: {error}")
