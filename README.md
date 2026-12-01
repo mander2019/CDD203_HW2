@@ -41,14 +41,10 @@ Asking "Is CCO drug-like?", "Does aspirin obey the rule of five?" or
 "Assess the drug-likeness of <SMILES>" routes to a `drug_likeness` assessment
 instead of a single descriptor. The agent prints a rule-by-rule table (rule
 set, property, value, threshold, pass/fail), the violation count per rule set,
-a QED score, and an overall verdict. Three literature criteria are applied: the
-Lipinski rule of five (MW <= 500, logP <= 5, HBD <= 5, HBA <= 10; Lipinski et
-al., *Adv. Drug Deliv. Rev.* 23 (1997) 3-25), conventionally allowing at most
-one violation; the Veber rules (TPSA <= 140 Å², rotatable bonds <= 10; Veber et
-al., *J. Med. Chem.* 45 (2002) 2615-2623), which capture the oral-bioavailability
-axis the rule of five misses; and QED (Bickerton et al., *Nat. Chem.* 4 (2012)
-90-98), a continuous desirability score reported against the usual 0.5
-reference rather than as a hard cutoff. Other filters such as Ghose, Egan and
+a QED score, and an overall verdict. Three  criteria are applied here. First, the
+Lipinski rule of five (MW <= 500, logP <= 5, HBD <= 5, HBA <= 10), which conventionally allows at most
+one violation. Second, the Veber rules (TPSA <= 140 Å², rotatable bonds <= 10), which capture the oral-bioavailability
+axis the rule of five misses. Third is Quantitative Estimate of Drug-Likeness (QED), which is a continuous desirability score reported against the usual 0.5 reference rather than as a hard cutoff. Other filters such as Ghose, Egan and
 Muegge were considered and left out, since Ro5 plus Veber plus QED already
 covers both hard-rule and continuous scoring without adding a near-duplicate
 filter. Technically, every threshold lives in the `DRUGLIKENESS_RULE_SETS`
