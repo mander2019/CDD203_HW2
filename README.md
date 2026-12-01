@@ -43,8 +43,8 @@ a QED score, and an overall verdict. Three  criteria are applied here. First, th
 Lipinski rule of five (MW <= 500, logP <= 5, HBD <= 5, HBA <= 10), which conventionally allows at most
 one violation. Second, the Veber rules (TPSA <= 140 Å², rotatable bonds <= 10), which capture the oral-bioavailability
 axis the rule of five misses. Third is Quantitative Estimate of Drug-Likeness (QED), which is a continuous desirability score reported against the usual 0.5 reference rather than as a hard cutoff. Other filters such as Ghose, Egan and
-Muegge were considered and left out, since Ro5 plus Veber plus QED already
-covers both hard-rule and continuous scoring without adding a near-duplicate
+Muegge were considered and left out, since Ro5, Veber, and QED combined already
+cover both hard-rule and continuous scoring without adding a near-duplicate
 filter. Technically, every threshold lives in the `DRUGLIKENESS_RULE_SETS`
 configuration block at the top of `agent_functions.py`, and each rule reads its
 value through the same `get_property_rdkit` call used for the eight supported
