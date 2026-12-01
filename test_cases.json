@@ -42,5 +42,15 @@
   {"id":"TC-41","question":"How many hydorgen bond doners does CCO have?","correct_answer":"CCO has 1 hydrogen bond donor."},
   {"id":"TC-42","question":"For CCO, give mol weight, TPSA, log P, HBD, HBA, rotatable bonds, rings, and aromatic rings.","correct_answer":"CCO: molecular weight 46.069 g/mol; logP -0.0014; TPSA 20.23 Å²; HBD 1; HBA 1; rotatable bonds 0; rings 0; aromatic rings 0."},
   {"id":"TC-43","question":"How many rings and aromatic rings does c1ccccc1 have, and how many rings does C1CCCCC1 have?","correct_answer":"c1ccccc1: 1 ring and 1 aromatic ring; C1CCCCC1: 1 ring."},
-  {"id":"TC-44","question":"What are the log P and hydrophobicity of CCO?","correct_answer":"Report the CCO logP once: approximately -0.0014."}
+  {"id":"TC-44","question":"What are the log P and hydrophobicity of CCO?","correct_answer":"Report the CCO logP once: approximately -0.0014."},
+  {"id":"TC-45","question":"Is CC(=O)Oc1ccccc1C(=O)O drug-like?","correct_answer":"Aspirin passes the Lipinski rule of five (0 violations) and the Veber rules (TPSA 63.60 Å², 2 rotatable bonds); QED 0.550."},
+  {"id":"TC-46","question":"Does CCO obey the rule of five?","correct_answer":"Ethanol passes the Lipinski rule of five with 0 violations (MW 46.069 g/mol, logP -0.0014, HBD 1, HBA 1)."},
+  {"id":"TC-47","question":"Assess the drug-likeness of CCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCC.","correct_answer":"Fails: logP 13.5094 exceeds 5 and 31 rotatable bonds exceed the Veber limit of 10; not drug-like."},
+  {"id":"TC-48","question":"What is the molecular weight of CCO?","correct_answer":"Molecular weight: approximately 46.069 g/mol."},
+  {"id":"TC-49","question":"How about c1ccccc1?","correct_answer":"Follow-up: reuse the previous property. Benzene molecular weight: approximately 78.114 g/mol."},
+  {"id":"TC-50","question":"And the TPSA?","correct_answer":"Follow-up: reuse the previous molecule. Benzene TPSA: 0.00 Å²."},
+  {"id":"TC-51","question":"Is it drug-like?","correct_answer":"Follow-up: reuse the previous molecule. Benzene passes the Lipinski rule of five and the Veber rules."},
+  {"id":"TC-52","question":"How about this-invalid-smiles?","correct_answer":"'this-invalid-smiles' is not a valid SMILES string. Please provide a valid SMILES string."},
+  {"id":"TC-53","question":"reset","correct_answer":"Conversation context cleared."},
+  {"id":"TC-54","question":"How about CCO?","correct_answer":"No remembered context after a reset, so the agent asks what property is wanted or for a valid request."}
 ]

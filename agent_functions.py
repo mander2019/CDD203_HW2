@@ -1,9 +1,16 @@
 import json
 import logging
+import operator
+
+import conversation_memory
 from rdkit import Chem
 from rdkit.Chem import Descriptors, Crippen, Lipinski, QED, rdMolDescriptors
 
 JSON_SCHEMA = {"requests": list}
+
+# Optional top-level keys the model may add. "follow_up" supports the
+# conversation-memory feature (see conversation_memory.py).
+OPTIONAL_JSON_KEYS = frozenset({"follow_up"})
 
 PROPERTIES = (
     "molecular_weight",
@@ -15,6 +22,56 @@ PROPERTIES = (
     "rings",
     "aromatic_rings",
 )
+
+# ---------------------------------------------------------------------------
+# Drug-likeness configuration  <-- EDIT ME to change rules or thresholds
+# ---------------------------------------------------------------------------
+# Feature 2 of the two extra features. Every threshold lives in this block so
+# that none of them is buried in the assessment logic below. Each rule reuses
+# one of the eight descriptors the agent already computes with RDKit.
+#
+# Literature:
+#   Lipinski et al., Adv. Drug Deliv. Rev. 23 (1997) 3-25  - rule of five,
+#       conventionally applied allowing at most one violation.
+#   Veber et al., J. Med. Chem. 45 (2002) 2615-2623 - polar surface area and
+#       rotatable-bond limits for oral bioavailability.
+#   Bickerton et al., Nat. Chem. 4 (2012) 90-98 - QED, a continuous
+#       quantitative estimate of drug-likeness rather than a hard cutoff.
+ASSESSMENTS = ("drug_likeness",)
+
+DRUGLIKENESS_RULE_SETS = (
+    {
+        "name": "Lipinski rule of five",
+        "citation": "Lipinski et al. 1997",
+        "max_violations": 1,
+        "rules": (
+            {"property": "molecular_weight", "operator": "<=", "threshold": 500.0},
+            {"property": "logP", "operator": "<=", "threshold": 5.0},
+            {"property": "hydrogen_bond_donors", "operator": "<=", "threshold": 5},
+            {"property": "hydrogen_bond_acceptors", "operator": "<=", "threshold": 10},
+        ),
+    },
+    {
+        "name": "Veber rules",
+        "citation": "Veber et al. 2002",
+        "max_violations": 0,
+        "rules": (
+            {"property": "TPSA", "operator": "<=", "threshold": 140.0},
+            {"property": "rotatable_bonds", "operator": "<=", "threshold": 10},
+        ),
+    },
+)
+
+# QED is reported as a score, not a pass/fail rule. Scores at or above this
+# reference value are commonly described as drug-like.
+DRUGLIKENESS_QED_REFERENCE = 0.5
+
+RULE_OPERATORS = {
+    "<=": operator.le,
+    "<": operator.lt,
+    ">=": operator.ge,
+    ">": operator.gt,
+}
 
 
 # JSON validation for model response
@@ -30,10 +87,16 @@ def json_validation(response):
     if not isinstance(response_json, dict):
         return "Error: The model's response JSON must be an object."
 
-    if set(response_json) != set(JSON_SCHEMA):
+    if not set(JSON_SCHEMA) <= set(response_json) or (
+        set(response_json) - set(JSON_SCHEMA) - OPTIONAL_JSON_KEYS
+    ):
         return "Error: The model's response JSON does not have the expected keys."
 
-    requests = response_json["requests"]
+    return validate_requests(response_json["requests"])
+
+
+def validate_requests(requests):
+    """Validate the request list, after any conversation-memory resolution."""
     if not isinstance(requests, list):
         return "Error: The 'requests' field must be a list."
 
@@ -41,7 +104,7 @@ def json_validation(response):
         return "I can only answer questions about the supported chemical properties."
 
     invalid_smiles = []
-    allowed_properties = set(PROPERTIES)
+    allowed_properties = set(PROPERTIES) | set(ASSESSMENTS)
 
     for request in requests:
         if not isinstance(request, dict) or set(request) != {"smiles", "property"}:
@@ -56,7 +119,7 @@ def json_validation(response):
         if property_name not in allowed_properties:
             return (
                 "I can only answer questions about these supported properties: "
-                f"{', '.join(PROPERTIES)}."
+                f"{', '.join(PROPERTIES)}, and drug-likeness assessment."
             )
 
         if not isinstance(smiles_string, str) or not smiles_string.strip():
@@ -80,6 +143,48 @@ def validate_model_response(response):
         logging.exception("Model response validation raised an exception.")
         return "Error: The model's response could not be validated."
 
+
+def prepare_requests(response, prompt="", memory=None):
+    """Parse, memory-resolve and validate the model's response in one step.
+
+    Returns ``(requests, message)``. ``message`` is None when the requests are
+    ready to process, a string starting with "Error:" when the model should be
+    asked to try again, and a user-facing sentence otherwise. With no memory
+    (or no follow-up cue in ``prompt``) this behaves exactly like
+    ``validate_model_response``.
+    """
+    try:
+        response_json = json.loads(response)
+    except json.JSONDecodeError:
+        return [], "Error: The model's response is not valid JSON."
+
+    if not isinstance(response_json, dict):
+        return [], "Error: The model's response JSON must be an object."
+
+    if not set(JSON_SCHEMA) <= set(response_json) or (
+        set(response_json) - set(JSON_SCHEMA) - OPTIONAL_JSON_KEYS
+    ):
+        return [], "Error: The model's response JSON does not have the expected keys."
+
+    requests = response_json["requests"]
+    if memory is not None:
+        try:
+            requests = conversation_memory.resolve_references(
+                prompt,
+                {"requests": requests, "follow_up": response_json.get("follow_up")},
+                memory,
+                set(PROPERTIES) | set(ASSESSMENTS),
+            )
+        except (TypeError, ValueError, AttributeError):
+            logging.exception("Conversation-memory resolution failed.")
+            requests = response_json["requests"]
+
+    try:
+        return requests, validate_requests(requests)
+    except (TypeError, ValueError):
+        logging.exception("Model response validation raised an exception.")
+        return requests, "Error: The model's response could not be validated."
+
 # Text formatting functions
 
 def format_property_value(property_name, value):
@@ -98,6 +203,33 @@ def format_property_value(property_name, value):
 
 def print_properties_table(smiles, output_properties):
     """Print an aligned table using only built-in Python functionality."""
+    headers = ["Property", "Value"]
+
+    descriptor_properties = [
+        property_data
+        for property_data in output_properties
+        if property_data["property"] not in ASSESSMENTS
+    ]
+    assessments = [
+        property_data
+        for property_data in output_properties
+        if property_data["property"] in ASSESSMENTS
+    ]
+
+    if descriptor_properties:
+        print_descriptor_table(smiles, descriptor_properties)
+        if assessments:
+            print()
+
+    for assessment in assessments:
+        print_drug_likeness_table(smiles, assessment["value"])
+
+    if not descriptor_properties and not assessments:
+        print(f"No properties could be calculated for {smiles}.")
+
+
+def print_descriptor_table(smiles, output_properties):
+    """Print the table of plain RDKit descriptor values."""
     headers = ["Property", "Value"]
 
     rows = [
@@ -161,7 +293,7 @@ def process_requests(requests, method="rdkit"):
     for request in requests:
         smiles_string = request["smiles"]
         property_name = request["property"]
-        if property_name not in PROPERTIES:
+        if property_name not in PROPERTIES and property_name not in ASSESSMENTS:
             raise ValueError(f"Unsupported chemical property: {property_name}")
         request_pair = (smiles_string, property_name)
         if request_pair in seen_requests:
@@ -186,6 +318,13 @@ def get_chemical_properties(smiles, request, method):
 
     output_properties = []
     for property_name in request:
+        if property_name in ASSESSMENTS:
+            output_properties.append({
+                "property": property_name,
+                "value": assess_drug_likeness(smiles),
+            })
+            continue
+
         if method == "rdkit":
             value = get_property_rdkit(smiles, property_name)
         elif method == "mcp":
@@ -223,6 +362,153 @@ def get_property_rdkit(smiles, property_name):
         return Descriptors.NumAromaticRings(mol)
     else:
         return None
+
+# Drug-likeness assessment (feature 2)
+
+def assess_drug_likeness(smiles, method="rdkit"):
+    """Evaluate the configured drug-likeness rule sets for one molecule.
+
+    Every value comes from the same descriptor calculation the agent already
+    uses, so a rule can never disagree with the property table.
+    """
+    mol = Chem.MolFromSmiles(smiles)
+    if mol is None:
+        return None
+
+    rule_sets = []
+    drug_like = True
+
+    for rule_set in DRUGLIKENESS_RULE_SETS:
+        evaluated_rules = []
+        violations = 0
+
+        for rule in rule_set["rules"]:
+            property_name = rule["property"]
+            if method == "mcp":
+                value = get_property_mcp(smiles, property_name)
+            else:
+                value = get_property_rdkit(smiles, property_name)
+
+            compare = RULE_OPERATORS[rule["operator"]]
+            passed = None if value is None else bool(compare(value, rule["threshold"]))
+            if passed is False:
+                violations += 1
+
+            evaluated_rules.append({
+                "property": property_name,
+                "value": value,
+                "operator": rule["operator"],
+                "threshold": rule["threshold"],
+                "passed": passed,
+            })
+
+        max_violations = rule_set["max_violations"]
+        rule_set_passed = violations <= max_violations
+        drug_like = drug_like and rule_set_passed
+
+        rule_sets.append({
+            "name": rule_set["name"],
+            "citation": rule_set["citation"],
+            "rules": evaluated_rules,
+            "violations": violations,
+            "max_violations": max_violations,
+            "passed": rule_set_passed,
+        })
+
+    try:
+        qed_score = QED.qed(mol)
+    except (ValueError, RuntimeError):
+        logging.exception("QED could not be calculated for %s.", smiles)
+        qed_score = None
+
+    return {
+        "rule_sets": rule_sets,
+        "qed": qed_score,
+        "qed_reference": DRUGLIKENESS_QED_REFERENCE,
+        "drug_like": drug_like,
+    }
+
+
+def format_threshold(rule):
+    """Render a rule's threshold for the drug-likeness table."""
+    threshold = rule["threshold"]
+    if isinstance(threshold, float) and not threshold.is_integer():
+        threshold_text = f"{threshold:g}"
+    else:
+        threshold_text = str(int(threshold))
+    return f"{rule['operator']} {threshold_text}"
+
+
+def print_drug_likeness_table(smiles, assessment):
+    """Print the rule-by-rule drug-likeness assessment for one molecule."""
+    if not assessment:
+        print(f"Drug-likeness could not be assessed for {smiles}.")
+        return
+
+    rows = []
+    for rule_set in assessment["rule_sets"]:
+        for rule in rule_set["rules"]:
+            if rule["value"] is None:
+                value_text = "unavailable"
+                result_text = "unknown"
+            else:
+                value_text = format_property_value(rule["property"], rule["value"])
+                result_text = "pass" if rule["passed"] else "FAIL"
+            rows.append([
+                rule_set["name"],
+                rule["property"],
+                value_text,
+                format_threshold(rule),
+                result_text,
+            ])
+
+    headers = ["Rule set", "Property", "Value", "Threshold", "Result"]
+    column_widths = [
+        max(len(headers[column_index]), *(len(row[column_index]) for row in rows))
+        for column_index in range(len(headers))
+    ]
+
+    print(f"Here is the drug-likeness assessment for {smiles}:")
+    print(" | ".join(
+        headers[column_index].ljust(column_widths[column_index])
+        for column_index in range(len(headers))
+    ))
+    print("-+-".join("-" * column_width for column_width in column_widths))
+    for row in rows:
+        print(" | ".join(
+            row[column_index].ljust(column_widths[column_index])
+            for column_index in range(len(row))
+        ))
+
+    for rule_set in assessment["rule_sets"]:
+        allowance = (
+            f" (up to {rule_set['max_violations']} violation allowed)"
+            if rule_set["max_violations"]
+            else ""
+        )
+        print(
+            f"{rule_set['name']} ({rule_set['citation']}): "
+            f"{'pass' if rule_set['passed'] else 'fail'} with "
+            f"{rule_set['violations']} violation(s){allowance}."
+        )
+
+    if assessment["qed"] is not None:
+        qed_score = assessment["qed"]
+        comparison = (
+            "at or above" if qed_score >= assessment["qed_reference"] else "below"
+        )
+        print(
+            f"QED score (Bickerton et al. 2012): {qed_score:.3f}, {comparison} the "
+            f"{assessment['qed_reference']:g} drug-like reference."
+        )
+
+    verdict = (
+        "passes all configured drug-likeness rules"
+        if assessment["drug_like"]
+        else "does not pass all configured drug-likeness rules"
+    )
+    print(f"Overall: {smiles} {verdict}.")
+
 
 def get_property_mcp(smiles, property_name):
     """Calculate a single chemical property using MCP."""
