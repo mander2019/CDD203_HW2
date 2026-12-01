@@ -18,9 +18,7 @@ TODO
 
 The agent remembers the molecules and properties of the last question it
 answered, so a follow-up can leave out whatever the user does not restate.
-After "What is the molecular weight of CCO?", the prompt "How about c1ccccc1?"
-reports the molecular weight of benzene, "And the TPSA?" reports the TPSA of
-CCO, and "Is it drug-like?" assesses CCO. Technically, the state lives in
+Every answered turn becomes the context for the next one, so after "What is the molecular weight of CCO?" the prompt "How about c1ccccc1?" reports the molecular weight of benzene, a following "And the TPSA?" reports the TPSA of benzene rather than of CCO, and "Is it drug-like?" then assesses benzene. Technically, the state lives in
 `ConversationMemory` in `conversation_memory.py`, which stores only the SMILES
 strings and property names of the most recent answered turn; failed turns never
 overwrite it. The model is instructed to leave the field the user omitted as an
