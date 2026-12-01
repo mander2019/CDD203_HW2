@@ -2,6 +2,7 @@ import json
 import logging
 from rdkit import Chem
 from rdkit.Chem import Descriptors, Crippen, Lipinski, QED, rdMolDescriptors
+import re
 
 JSON_SCHEMA = {"requests": list}
 
@@ -96,7 +97,9 @@ def format_property_value(property_name, value):
     # Count-based properties
     return str(int(value))
 
-def print_properties_table(smiles, output_properties):
+def print_properties_table(
+    smiles, output_properties, tone="neutral"
+):
     """Print an aligned table using only built-in Python functionality."""
     headers = ["Property", "Value"]
 
@@ -132,8 +135,7 @@ def print_properties_table(smiles, output_properties):
         "-" * column_width
         for column_width in column_widths
     )
-
-    print(f"Here are the calculated properties for {smiles}:")
+    print(get_tone_intro(tone, smiles))
     print(header_line)
     print(separator_line)
 
@@ -145,11 +147,14 @@ def print_properties_table(smiles, output_properties):
             )
         )
 
-def print_properties_tables(all_output_properties):
-    """Print aligned tables for multiple SMILES strings."""
+def print_properties_tables(
+    all_output_properties, tone="neutral"
+):
     for smiles, output_properties in all_output_properties:
-        print_properties_table(smiles, output_properties)
-        print()  # Add a blank line between tables
+        print_properties_table(
+            smiles, output_properties, tone
+        )
+        print()
 
 # Iterate through requests
 
@@ -229,3 +234,49 @@ def get_property_mcp(smiles, property_name):
     # TODO
     # MCP
     return None
+   
+
+def detect_tone(prompt):
+    """Detect the user's communication style."""
+
+    text = prompt.lower().strip()
+
+    if re.search(
+        r"\b(hey|hi|yo|thanks|buddy|lol)\b",
+        text
+    ):
+        return "casual"
+
+    if re.search(
+        r"\b(please|kindly|could you|would you)\b",
+        text
+    ):
+        return "formal"
+
+    if len(text.split()) <= 5:
+        return "concise"
+
+    return "neutral"
+
+    
+    def get_tone_intro(tone, smiles):
+    """Generate an introduction without changing results."""
+
+    if tone == "casual":
+        return f"Sure! Here's what I got for {smiles}:"
+
+    if tone == "formal":
+        return (
+            f"The requested chemical properties "
+            f"for {smiles} are provided below:"
+        )
+
+    if tone == "concise":
+        return f"{smiles}:"
+
+    return (
+        f"Here are the calculated properties "
+        f"for {smiles}:"
+    )
+
+
