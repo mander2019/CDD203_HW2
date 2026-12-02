@@ -28,6 +28,7 @@ To improve the user experience, we introduced a tone-matching mechanism that ada
 
 ## Extra Credit: MCP Integration
 
+The chatbot starts `rdkit_library/rdkit_server.py` as a local stdio MCP server using the same Python interpreter as `Homework2.py`. All eight supported chemical-property requests are routed through the server's `chemical_property` tool; SMILES and response validation remain in the agent. To try it, activate the `cdd203-hw2` environment and run `python Homework2.py`. To verify the MCP tools independently, run `python rdkit_library/test_mcp.py`; the test checks all eight property routes and the four additional RDKit tools.
 
 ## LLM/Generative AI Use
 

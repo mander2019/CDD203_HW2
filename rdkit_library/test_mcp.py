@@ -1,8 +1,14 @@
 import asyncio
+import math
 import sys
 from pathlib import Path
 
 from mcp import Client, StdioServerParameters
+
+project_root = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(project_root))
+
+import agent_functions
 
 
 async def main():
@@ -69,6 +75,50 @@ async def main():
                             print("Response:", block.text)
 
             print()
+
+        routed_results = await agent_functions.process_requests_mcp(
+            [
+                {"smiles": "CCO", "property": property_name}
+                for property_name in [
+                    "molecular_weight",
+                    "logP",
+                    "TPSA",
+                    "hydrogen_bond_donors",
+                    "hydrogen_bond_acceptors",
+                    "rotatable_bonds",
+                    "rings",
+                    "aromatic_rings",
+                ]
+            ],
+            client,
+        )
+        routed_values = {
+            property_data["property"]: property_data["value"]
+            for _, property_data_list in routed_results
+            for property_data in property_data_list
+        }
+        expected_values = {
+            "molecular_weight": 46.069,
+            "logP": -0.0014,
+            "TPSA": 20.23,
+            "hydrogen_bond_donors": 1,
+            "hydrogen_bond_acceptors": 1,
+            "rotatable_bonds": 0,
+            "rings": 0,
+            "aromatic_rings": 0,
+        }
+        assert routed_values.keys() == expected_values.keys()
+        assert all(
+            math.isclose(
+                routed_values[property_name],
+                expected_value,
+                rel_tol=1e-6,
+                abs_tol=1e-6,
+            )
+            for property_name, expected_value in expected_values.items()
+        )
+        print("Agent MCP routing: all eight properties passed.")
+        print()
 
         # Test the four additional tools.
         # OCC is another valid SMILES representation of ethanol.

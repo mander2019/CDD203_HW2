@@ -4,14 +4,18 @@
 # torch: the deep-learning framework the model runs on.
 # transformers: Hugging Face library that gives us the model + tokenizer.
 import argparse
+import asyncio
 import json
 import logging
 import os
+import sys
+from pathlib import Path
 
 os.environ.setdefault("HF_HUB_DISABLE_PROGRESS_BARS", "1")
 
 import agent_functions
 
+from mcp import Client, StdioServerParameters
 import torch
 from huggingface_hub.utils import disable_progress_bars
 from transformers import AutoModelForCausalLM, AutoTokenizer
@@ -177,76 +181,98 @@ def generate_response(messages, max_new_tokens):
     )
 
 
-# ---------------------------------------------------------------------------
-# Chat loop
-# ---------------------------------------------------------------------------
-# Keep asking the user for prompts until they type "quit" or "exit"
-# (or press Ctrl+C). Each turn is independent — the model does NOT remember
-# previous questions in this loop, since we rebuild `messages` from scratch
-# every iteration.
-while True:
-    try:
-        prompt = input("\nPrompt (type 'quit' to exit): ")
-    except (EOFError, KeyboardInterrupt):
-        print("\nExiting the chatbot.")
-        break
+async def chat_loop():
+    """Run the chatbot while keeping its RDKit MCP server connection open."""
+    server = StdioServerParameters(
+        command=sys.executable,
+        args=[
+            str(
+                Path(__file__).resolve().parent
+                / "rdkit_library"
+                / "rdkit_server.py"
+            )
+        ],
+    )
 
-    if prompt.strip().lower() in {"quit", "exit", "q"}:
-        break
+    async with Client(server) as mcp_client:
+        # Keep asking for prompts until the user types "quit" or exits.
+        while True:
+            try:
+                prompt = input("\nPrompt (type 'quit' to exit): ")
+            except (EOFError, KeyboardInterrupt):
+                print("\nExiting the chatbot.")
+                break
 
-    try:
-        # 1) Build the chat as a list of role/content dicts. The system message
-        #    comes first so the model reads it before the user's question.
-        messages = [
-            {"role": "system", "content": SYSTEM_PROMPT},
-            {"role": "user", "content": prompt},
-        ]
+            if prompt.strip().lower() in {"quit", "exit", "q"}:
+                break
 
-        response = generate_response(messages, max_new_tokens=512)
-        if args.debug:
-            print(response)
+            try:
+                messages = [
+                    {"role": "system", "content": SYSTEM_PROMPT},
+                    {"role": "user", "content": prompt},
+                ]
 
-        validation_error_message = agent_functions.validate_model_response(response)
+                response = generate_response(messages, max_new_tokens=512)
+                if args.debug:
+                    print(response)
 
-        if validation_error_message and validation_error_message.startswith("Error:"):
-            retry_messages = messages + [
-                {
-                    "role": "user",
-                    "content": (
-                        "Your previous response did not pass validation: "
-                        f"{validation_error_message} Re-read the original request "
-                        "and return corrected JSON only, following the system schema. "
-                        "Do not guess missing information or add unrequested properties."
-                    ),
-                },
-            ]
-            response = generate_response(retry_messages, max_new_tokens=512)
-            if args.debug:
-                print(response)
-            validation_error_message = agent_functions.validate_model_response(response)
+                validation_error_message = (
+                    agent_functions.validate_model_response(response)
+                )
 
-        if validation_error_message:
-            print(validation_error_message)
-            continue
+                if (
+                    validation_error_message
+                    and validation_error_message.startswith("Error:")
+                ):
+                    retry_messages = messages + [
+                        {
+                            "role": "user",
+                            "content": (
+                                "Your previous response did not pass validation: "
+                                f"{validation_error_message} Re-read the original "
+                                "request and return corrected JSON only, following "
+                                "the system schema. Do not guess missing information "
+                                "or add unrequested properties."
+                            ),
+                        },
+                    ]
+                    response = generate_response(
+                        retry_messages,
+                        max_new_tokens=512,
+                    )
+                    if args.debug:
+                        print(response)
+                    validation_error_message = (
+                        agent_functions.validate_model_response(response)
+                    )
 
-        requests = json.loads(response)["requests"]
-        output_properties = agent_functions.process_requests(requests)
+                if validation_error_message:
+                    print(validation_error_message)
+                    continue
 
-        tone = agent_functions.detect_tone(prompt)
+                requests = json.loads(response)["requests"]
+                output_properties = await agent_functions.process_requests_mcp(
+                    requests,
+                    mcp_client,
+                )
 
-        agent_functions.print_properties_tables(
-            output_properties,
-            tone=tone
-        )
-    except (OSError, RuntimeError, ValueError, TypeError, KeyError, IndexError) as error:
-        logging.exception("Failed to process the user's prompt.")
-        print(f"Sorry, I couldn't process that request: {error}")
-        continue
+                tone = agent_functions.detect_tone(prompt)
+                agent_functions.print_properties_tables(
+                    output_properties,
+                    tone=tone,
+                )
+            except (
+                OSError,
+                RuntimeError,
+                ValueError,
+                TypeError,
+                KeyError,
+                IndexError,
+                ExceptionGroup,
+            ) as error:
+                logging.exception("Failed to process the user's prompt.")
+                print(f"Sorry, I couldn't process that request: {error}")
 
-    # -----------------------------------------------------------------------
-    # Do your work to do the tool calls based on LLM response
-    # -----------------------------------------------------------------------
-    
-    # TODO 2: Based on the output of the LLM, make the appropriate tool
-    # calls to RDKit and output the response in a user friendly manner.
-    # Have fun in this part of the code!
+
+if __name__ == "__main__":
+    asyncio.run(chat_loop())

@@ -1,7 +1,7 @@
 import json
 import logging
 from rdkit import Chem
-from rdkit.Chem import Descriptors, Crippen, Lipinski, QED, rdMolDescriptors
+from rdkit.Chem import Descriptors
 import re
 
 JSON_SCHEMA = {"requests": list}
@@ -156,11 +156,8 @@ def print_properties_tables(
         )
         print()
 
-# Iterate through requests
-
-def process_requests(requests, method="rdkit"):
-    """Process the requests and return a list of calculated properties."""
-
+def group_requests(requests):
+    """Group unique supported property requests by SMILES string."""
     properties_by_smiles = {}
     seen_requests = set()
     for request in requests:
@@ -174,35 +171,58 @@ def process_requests(requests, method="rdkit"):
         seen_requests.add(request_pair)
         properties_by_smiles.setdefault(smiles_string, []).append(property_name)
 
-    return [
-        (
-            smiles_string,
-            get_chemical_properties(smiles_string, properties, method=method),
+    return properties_by_smiles
+
+async def get_property_mcp(client, smiles, property_name):
+    """Calculate one chemical property using the RDKit MCP server."""
+    result = await client.call_tool(
+        "chemical_property",
+        {"smiles": smiles, "property_name": property_name},
+    )
+
+    if result.is_error:
+        error_messages = [
+            block.text
+            for block in result.content
+            if block.type == "text"
+        ]
+        detail = "; ".join(error_messages) or "The MCP tool returned an error."
+        raise RuntimeError(
+            f"MCP chemical_property failed for {smiles} ({property_name}): {detail}"
         )
-        for smiles_string, properties in properties_by_smiles.items()
-    ]
 
-def get_chemical_properties(smiles, request, method):
-    """Calculate chemical properties using RDKit."""
-    
-    mol = Chem.MolFromSmiles(smiles)
-    if mol is None:
-        return []
+    data = result.structured_content
+    if not isinstance(data, dict) or "result" not in data:
+        raise RuntimeError(
+            f"MCP chemical_property returned no result for {smiles} ({property_name})."
+        )
 
-    output_properties = []
-    for property_name in request:
-        if method == "rdkit":
-            value = get_property_rdkit(smiles, property_name)
-        elif method == "mcp":
-            # TODO not yet implemented
-            value = get_property_mcp(smiles, property_name)
+    value = data["result"]
+    if not isinstance(value, (int, float)):
+        raise TypeError(
+            f"MCP chemical_property returned a non-numeric result for "
+            f"{smiles} ({property_name})."
+        )
 
-        output_properties.append({
-            "property": property_name,
-            "value": value,
-        })
+    return value
 
-    return output_properties
+
+async def process_requests_mcp(requests, client):
+    """Process unique property requests using the RDKit MCP server."""
+    properties_by_smiles = group_requests(requests)
+    all_output_properties = []
+
+    for smiles_string, properties in properties_by_smiles.items():
+        output_properties = []
+        for property_name in properties:
+            value = await get_property_mcp(client, smiles_string, property_name)
+            output_properties.append({
+                "property": property_name,
+                "value": value,
+            })
+        all_output_properties.append((smiles_string, output_properties))
+
+    return all_output_properties
 
 def get_property_rdkit(smiles, property_name):
     """Calculate a single chemical property using RDKit."""
@@ -229,12 +249,7 @@ def get_property_rdkit(smiles, property_name):
     else:
         return None
 
-def get_property_mcp(smiles, property_name):
-    """Calculate a single chemical property using MCP."""
-    # TODO
-    # MCP
-    return None
-   
+## Tone mirroring
 
 def detect_tone(prompt):
     """Detect the user's communication style."""
