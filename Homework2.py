@@ -5,7 +5,6 @@
 # transformers: Hugging Face library that gives us the model + tokenizer.
 import argparse
 import asyncio
-import json
 import logging
 import os
 import sys
@@ -14,6 +13,7 @@ from pathlib import Path
 os.environ.setdefault("HF_HUB_DISABLE_PROGRESS_BARS", "1")
 
 import agent_functions
+import conversation_memory
 
 from mcp import Client, StdioServerParameters
 import torch
@@ -60,7 +60,7 @@ You are a parser for a chemical-property application. Return valid JSON only;
 never include Markdown, explanations, calculations, or text outside the JSON.
 Do not validate, rename, repair, or calculate properties for SMILES strings.
 
-The response must contain exactly this key:
+The response must contain the "requests" key and may also contain "follow_up":
 {
   "requests": [{"smiles": "SMILES", "property": "approved_property_name"}]
 }
@@ -80,11 +80,14 @@ approved names:
 - rotatable_bonds
 - rings
 - aromatic_rings
+- drug_likeness
 
 Map the user's wording to one approved name. For example, molecular mass
 means molecular_weight; lipophilicity and hydrophobicity mean logP; topological
 polar surface area means TPSA; HBD and HBA mean hydrogen_bond_donors and
-hydrogen_bond_acceptors. Never return a synonym as the property value.
+hydrogen_bond_acceptors. Drug-like, druglikeness, drug-likeness, Lipinski, rule
+of five, Ro5, Veber, and QED all mean drug_likeness. Never return a synonym as
+the property value.
 
 For a property or task that is not supported, put a short phrase naming that
 requested property/task in the property field. Do not silently omit it or
@@ -131,6 +134,24 @@ Output: {"requests": [{"smiles": "", "property": "molecular_weight"}]}
 
 User: "Tell me a joke."
 Output: {"requests": [{"smiles": "", "property": "joke"}]}
+
+Follow-up questions:
+When the user refers back to the previous question instead of repeating it,
+add the key "follow_up": true next to "requests" and leave the part the user
+did not restate as an empty string. Python fills it in from the previous turn.
+Leave "follow_up" out, or set it to false, for a self-contained question.
+
+User: "How about CCO?"
+Output: {"requests": [{"smiles": "CCO", "property": ""}], "follow_up": true}
+
+User: "And what about the TPSA?"
+Output: {"requests": [{"smiles": "", "property": "TPSA"}], "follow_up": true}
+
+User: "Is it drug-like?"
+Output: {"requests": [{"smiles": "", "property": "drug_likeness"}], "follow_up": true}
+
+User: "How about the logP of CCC?"
+Output: {"requests": [{"smiles": "CCC", "property": "logP"}], "follow_up": true}
 """
 
 # ---------------------------------------------------------------------------
@@ -193,6 +214,7 @@ async def chat_loop():
             )
         ],
     )
+    memory = conversation_memory.ConversationMemory()
 
     async with Client(server) as mcp_client:
         # Keep asking for prompts until the user types "quit" or exits.
@@ -207,17 +229,33 @@ async def chat_loop():
                 break
 
             try:
+                if conversation_memory.is_reset_command(prompt):
+                    memory.clear()
+                    print("Conversation context cleared.")
+                    continue
+
+                user_content = prompt
+                if (
+                    memory.has_context()
+                    and conversation_memory.has_follow_up_cue(prompt)
+                ):
+                    user_content = (
+                        f"{memory.context_sentence()}\nUser: {prompt}"
+                    )
+
                 messages = [
                     {"role": "system", "content": SYSTEM_PROMPT},
-                    {"role": "user", "content": prompt},
+                    {"role": "user", "content": user_content},
                 ]
 
                 response = generate_response(messages, max_new_tokens=512)
                 if args.debug:
                     print(response)
 
-                validation_error_message = (
-                    agent_functions.validate_model_response(response)
+                requests, validation_error_message = agent_functions.prepare_requests(
+                    response,
+                    prompt,
+                    memory,
                 )
 
                 if (
@@ -242,15 +280,18 @@ async def chat_loop():
                     )
                     if args.debug:
                         print(response)
-                    validation_error_message = (
-                        agent_functions.validate_model_response(response)
+                    requests, validation_error_message = (
+                        agent_functions.prepare_requests(
+                            response,
+                            prompt,
+                            memory,
+                        )
                     )
 
                 if validation_error_message:
                     print(validation_error_message)
                     continue
 
-                requests = json.loads(response)["requests"]
                 output_properties = await agent_functions.process_requests_mcp(
                     requests,
                     mcp_client,
@@ -261,6 +302,7 @@ async def chat_loop():
                     output_properties,
                     tone=tone,
                 )
+                memory.remember(requests)
             except (
                 OSError,
                 RuntimeError,
