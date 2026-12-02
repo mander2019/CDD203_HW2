@@ -120,6 +120,17 @@ async def main():
         print("Agent MCP routing: all eight properties passed.")
         print()
 
+        assessment_results = await agent_functions.process_requests_mcp(
+            [{"smiles": "CCO", "property": "drug_likeness"}],
+            client,
+        )
+        assessment = assessment_results[0][1][0]["value"]
+        assert assessment["drug_like"]
+        assert assessment["qed"] is not None
+        assert len(assessment["rule_sets"]) == 2
+        print("Agent MCP routing: drug-likeness assessment passed.")
+        print()
+
         # Test the four additional tools.
         # OCC is another valid SMILES representation of ethanol.
         for tool_name in [

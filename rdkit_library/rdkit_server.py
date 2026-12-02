@@ -13,7 +13,7 @@ project_root = str(Path(__file__).resolve().parents[1])
 if project_root not in sys.path:
     sys.path.insert(0, project_root)
 
-from agent_functions import get_property_rdkit
+from agent_functions import assess_drug_likeness, get_property_rdkit
 
 
 mcp = MCPServer("RDKit Tools")
@@ -43,6 +43,18 @@ def chemical_property(smiles: str, property_name: str) -> float:
         )
 
     return float(value)
+
+
+@mcp.tool()
+def drug_likeness(smiles: str) -> dict[str, object]:
+    """Evaluate drug-likeness rules and QED for a valid SMILES string."""
+    assessment = assess_drug_likeness(smiles)
+
+    if assessment is None:
+        raise ToolError("Invalid SMILES. Please provide a valid SMILES string.")
+
+    return assessment
+
 
 @mcp.tool()
 def molecular_formula(smiles: str) -> str:

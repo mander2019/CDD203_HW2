@@ -336,6 +336,35 @@ async def get_property_mcp(client, smiles, property_name):
     return value
 
 
+async def get_drug_likeness_mcp(client, smiles):
+    """Evaluate drug-likeness using the RDKit MCP server."""
+    result = await client.call_tool("drug_likeness", {"smiles": smiles})
+
+    if result.is_error:
+        error_messages = [
+            block.text
+            for block in result.content
+            if block.type == "text"
+        ]
+        detail = "; ".join(error_messages) or "The MCP tool returned an error."
+        raise RuntimeError(
+            f"MCP drug_likeness failed for {smiles}: {detail}"
+        )
+
+    data = result.structured_content
+    if not isinstance(data, dict):
+        raise RuntimeError(
+            f"MCP drug_likeness returned no assessment for {smiles}."
+        )
+
+    required_fields = {"rule_sets", "qed", "qed_reference", "drug_like"}
+    if not required_fields <= data.keys():
+        raise RuntimeError(
+            f"MCP drug_likeness returned an incomplete assessment for {smiles}."
+        )
+    return data
+
+
 async def process_requests_mcp(requests, client):
     """Process unique property requests using the RDKit MCP server."""
     properties_by_smiles = group_requests(requests)
@@ -345,7 +374,7 @@ async def process_requests_mcp(requests, client):
         output_properties = []
         for property_name in properties:
             if property_name in ASSESSMENTS:
-                value = assess_drug_likeness(smiles_string)
+                value = await get_drug_likeness_mcp(client, smiles_string)
             else:
                 value = await get_property_mcp(
                     client,
